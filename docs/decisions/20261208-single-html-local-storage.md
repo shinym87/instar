@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (단, AI 분석 방식은 `20261208-gemini-in-app-analysis.md`로 대체됨)
 
 ## Context
 
