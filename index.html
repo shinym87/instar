@@ -342,7 +342,10 @@ async function gemini(parts, signal, onModel){
 async function analyzeReel(input, signal, onModel){
   const parts = [{text:buildPrompt(input)}];
   input.images.forEach((i, n) => parts.push({text:`이미지 ${n + 1}`}, {inlineData:{mimeType:'image/jpeg', data:i.data.split(',')[1]}}));
-  const raw = await gemini(parts, signal, onModel);
+  return toContent(await gemini(parts, signal, onModel), input);
+}
+// AI가 답한 JSON을 카드 내용으로 바꾼다.
+function toContent(raw, input){
   const names = {요리:'cooking', 운동:'exercise', 육아:'parenting'};
   const cat = input.category !== 'auto' ? input.category : Object.hasOwn(CATS, raw.category) ? raw.category : names[raw.category];
   if (!cat) throw new Error('요리, 운동, 육아 중 무엇인지 알 수 없어요. 카테고리를 직접 골라주세요.');
@@ -478,15 +481,15 @@ const bullets = (title, arr) => arr.length ? `<section class="stack"><h2>${title
 /* ───────── 화면 ───────── */
 let filter = {cat:'', status:'', q:'', ing:'', time:'', part:'', equip:'', age:'', situation:''};
 let work = null, bigIndex = 0, wakeLock = null, renderId = 0;
-const blankDraft = () => ({step:1, url:'', caption:'', note:'', category:'auto', images:[], card:null});
+const blankDraft = () => ({step:1, url:'', caption:'', note:'', category:'auto', images:[], answer:'', card:null});
 let draft = blankDraft(), analyzing = null;
 
 async function render(keepScroll=false){
   const id = ++renderId;
   const [view, arg] = (location.hash.slice(1) || 'today').split('/');
   const card = cards.get(arg);
-  const views = {today:viewToday, add:viewAdd, library:viewLibrary, settings:viewSettings, card:viewCard, edit:viewEdit, big:viewBig};
-  if (!views[view] || (['card','edit','big'].includes(view) && !card)) { location.replace('#today'); return; }
+  const views = {today:viewToday, add:viewAdd, library:viewLibrary, settings:viewSettings, card:viewCard, edit:viewEdit, big:viewBig, demo:() => viewDemo(arg)};
+  if (!views[view] || (view === 'demo' && !Object.hasOwn(DEMOS, arg)) || (['card','edit','big'].includes(view) && !card)) { location.replace('#today'); return; }
   const html = await views[view](card);
   if (id !== renderId) return;
   if (view !== 'big') releaseWake();
@@ -503,6 +506,7 @@ async function viewToday(){
   const picked = Object.values(daily.picks);
   const old = !daily.nudgeDone && [...cards.values()].filter(c => !c.sample && !c.archived && !picked.includes(c.id) && Date.now() - lastSeen(c) > 30 * DAY).sort((a, b) => lastSeen(a) - lastSeen(b))[0];
   return `<header><p class="hint">${new Date().toLocaleDateString('ko-KR', {month:'long', day:'numeric', weekday:'long'})}</p><h1>오늘 해볼 것</h1></header>
+  ${!apiKey() && ![...cards.values()].some(c => !c.sample) ? `<section class="panel stack"><h2>처음이신가요?</h2><p>저장만 해둔 릴스를 따라 하기 쉬운 카드로 바꿔주는 앱이에요. 예시로 먼저 구경해 보세요.</p>${demoLinks()}</section>` : ''}
   ${Object.keys(CATS).map(cat => {
     const c = cards.get(daily.picks[cat]);
     if (!c) {
@@ -533,7 +537,7 @@ function viewAdd(){
   }
   if (analyzing) return `<header><h1>릴스 추가</h1></header><section class="panel empty" role="status"><div class="spin"></div><h2>AI가 카드로 정리하고 있어요</h2><p id="model" class="hint">${esc(analyzing.model)}</p><p>보통 1분 안에 끝나요. 다른 탭을 봐도 괜찮아요.</p><button data-act="cancel">취소</button></section>`;
   return `<header><h1>릴스 추가</h1></header>
-    ${apiKey() ? '' : '<section class="notice warn stack"><p><strong>처음 한 번만 AI를 연결해 주세요.</strong> Gemini API 키를 넣으면 앱이 알아서 정리해요.</p><a class="btn" href="#settings">AI 연결하기</a></section>'}
+    ${apiKey() ? '' : `<section class="panel stack"><h2>API 키 없이 맛보기</h2><p>릴스가 어떤 카드로 바뀌는지 예시로 볼 수 있어요.</p>${demoLinks()}</section>`}
     <section class="panel stack">
       <label><span>릴스 링크 (선택)</span><input data-draft="url" inputmode="url" autocomplete="off" value="${esc(draft.url)}" placeholder="https://www.instagram.com/reel/..."></label>
       <p class="hint">링크는 원본을 다시 볼 때 써요. 인스타가 막고 있어 링크만으로는 분석할 수 없어요.</p>
@@ -543,8 +547,14 @@ function viewAdd(){
       <label><span>내 메모 (선택)</span><textarea data-draft="note" placeholder="영상에서 말로 설명한 내용을 적어도 좋아요">${esc(draft.note)}</textarea></label>
       <label><span>카테고리</span><select data-draft="category"><option value="auto">자동</option>${Object.entries(CATS).map(([k, v]) => `<option value="${k}" ${draft.category === k ? 'selected' : ''}>${v.join(' ')}</option>`).join('')}</select></label>
       <p id="err" class="notice warn" role="alert" hidden></p>
-      <button class="primary" data-act="analyze">AI로 카드 만들기</button>
-      <p class="hint">캡션, 캡쳐, 메모는 분석할 때 Google Gemini로 전송돼요.</p>
+      ${apiKey() ? `<button class="primary" data-act="analyze">AI로 카드 만들기</button>
+      <p class="hint">캡션, 캡쳐, 메모는 분석할 때 Google Gemini로 전송돼요.</p>` : `<a class="btn primary" href="#settings">AI 연결하고 자동으로 만들기</a>
+      <details ${draft.answer ? 'open' : ''}><summary>API 키 없이 내 릴스로 해보기</summary><div class="stack">
+        <p>평소 쓰는 AI 채팅(ChatGPT, Gemini, Claude 등)을 이용하는 방법이에요. 조금 번거롭지만 키가 필요 없어요.</p>
+        <ol><li>위에 내용을 넣고 <strong>요청문 복사</strong>를 누르세요.</li><li>AI 채팅창에 붙여넣고, 캡쳐가 있으면 올린 순서대로 함께 첨부하세요.</li><li>AI의 답변을 전부 복사해 아래에 붙여넣으세요.</li></ol>
+        <button data-act="copy">요청문 복사</button>
+        <label><span>AI 답변</span><textarea data-draft="answer" rows="4" placeholder="AI가 답한 내용을 전부 붙여넣으세요">${esc(draft.answer)}</textarea></label>
+        <button data-act="paste">답변을 카드로 만들기</button></div></details>`}
       <button data-act="manual">직접 작성</button>
       <button class="ghost danger" data-act="cleardraft">입력 내용 지우기</button>
     </section>`;
@@ -616,6 +626,34 @@ async function redrawForm(){ if (work.isNew) await saveDraft(); app.innerHTML = 
 async function viewEdit(card){
   work = {card:structuredClone(card), data:await loadImages(card), isNew:false};
   return editForm();
+}
+
+/* 맛보기: AI를 부르지 않고 미리 준비한 예시를 보여준다. */
+const DEMOS = {
+  cooking:{caption:'자취생 필수🔥 5분 참치마요덮밥\n참치 1캔 기름 쫙 빼고 마요 2스푼 넣어서 비벼주세요~ 양파 다져 넣으면 더 맛있음!\n밥 위에 올리고 간장 1스푼 휘리릭~ 김가루 솔솔 끝!\n저장해두고 꼭 해드세요💛\n#자취요리 #초간단레시피 #덮밥',
+    card:{category:'cooking', title:'참치마요덮밥', summary:['참치 기름을 충분히 빼기', '다진 양파를 넣으면 더 맛있어요'], tags:['덮밥', '참치'], missingInfo:['밥, 양파, 김가루의 양'],
+      steps:['참치의 기름 빼기', '참치에 마요네즈와 다진 양파를 넣고 비비기', '밥 위에 올리기', '간장을 두르고 김가루 뿌리기'],
+      details:{totalMinutes:5, ingredients:[{name:'참치', amount:'1캔'}, {name:'마요네즈', amount:'2스푼'}, {name:'간장', amount:'1스푼'}, {name:'밥'}, {name:'양파'}, {name:'김가루'}]}}},
+  exercise:{caption:'하루 10분으로 뱃살 안녕👋\n플랭크 이렇게 하고 계시죠? 엉덩이 들리면 효과 없어요❌\n팔꿈치는 어깨 바로 아래! 배에 힘 빡! 머리부터 발끝까지 일직선!\n30초 버티고 쉬고, 3세트 가보자고💪\n#홈트 #플랭크',
+    card:{category:'exercise', title:'플랭크 바른 자세', summary:['머리부터 발끝까지 일직선 만들기'], tags:['홈트'], missingInfo:['세트 사이 쉬는 시간'],
+      steps:['팔꿈치를 어깨 바로 아래에 두고 엎드리기', {text:'몸을 들어 머리부터 발끝까지 일직선 만들기', visual:{reason:'허리와 엉덩이 높이를 확인하세요'}}, '배에 힘을 주고 30초 버티기', '쉬었다가 총 3세트 하기'],
+      details:{bodyParts:['복부'], totalMinutes:10, reps:'30초', sets:'3', formTips:['팔꿈치는 어깨 바로 아래'], commonMistakes:['엉덩이가 위로 들림']}}},
+  parenting:{caption:'책만 펴면 도망가는 아기😂 돌 지나고 이렇게 했더니 달라졌어요!\n끝까지 읽으려고 하지 마세요🙅 아기가 넘기는 대로 두고, 그림 하나만 콕 짚어서 "멍멍이 어디 있지?"\n표정은 과하게! 하루 한 권이면 충분해요📚\n#책육아 #돌아기',
+    card:{category:'parenting', title:'도망가는 아기와 책 읽기', summary:['끝까지 읽으려 하지 않기', '하루 한 권이면 충분해요'], tags:['책육아'],
+      steps:['아이가 책장을 마음대로 넘기게 두기', '그림 하나를 짚으며 질문하기', '표정을 크게 하며 반응해 주기'],
+      details:{minMonths:12, situations:['책에 집중 못 할 때'], materials:['그림책'], phrases:['멍멍이 어디 있지?']}}}
+};
+const demoLinks = () => `<div class="row even">${Object.entries(CATS).map(([k, v]) => `<a class="btn" style="min-width:90px" href="#demo/${k}">${v.join(' ')}</a>`).join('')}</div>`;
+const demoCard = cat => makeCard(DEMOS[cat].card, cat, {id:'demo-' + cat, sample:true, caption:DEMOS[cat].caption});
+function viewDemo(cat){
+  const c = demoCard(cat), d = c.details;
+  return `<header class="stack"><h1>이렇게 바뀌어요</h1><p class="hint">미리 준비한 예시예요. AI를 연결하면 내가 저장한 릴스를 이렇게 정리해 줘요.</p></header>
+    <section class="stack"><h2>릴스 설명글</h2><p class="panel" style="white-space:pre-wrap">${esc(DEMOS[cat].caption)}</p></section>
+    <section class="stack"><h2>정리된 카드</h2><div class="panel stack">${catBadge(c).replace('<span', '<span style="justify-self:start"')}<strong style="font-size:1.25rem">${esc(c.title)}</strong>${meta(c) ? `<p class="hint">${esc(meta(c))}</p>` : ''}
+      ${cat === 'cooking' ? `<ul class="ing">${d.ingredients.map(i => `<li style="margin-left:-1.3em"><span>${esc(i.name)}</span><span class="${i.amount ? '' : 'none'}">${esc(i.amount || '정보 없음')}</span></li>`).join('')}</ul><p class="hint">설명글에 없는 양은 지어내지 않고 '정보 없음'으로 둬요.</p>` : ''}
+      <ol class="steps">${c.steps.map(s => `<li><div>${esc(s.text)}</div></li>`).join('')}</ol></div></section>
+    <button class="primary" data-act="trydemo" data-cat="${cat}">이 카드 써보기</button>
+    <div class="row even"><a class="btn" href="#settings">AI 연결하기</a><a class="btn" href="#add">내 릴스 추가</a></div>`;
 }
 
 async function viewCard(c){
@@ -812,16 +850,44 @@ async function confirmDelete(c){
   if (!await ask('카드를 삭제할까요?', `'${c.title}'의 기록과 캡쳐도 함께 지워지고 되돌릴 수 없어요.`, '삭제', true)) return false;
   await removeCards([c]); toast('삭제했어요.'); return true;
 }
+// 입력이 충분하고, 이미 저장한 릴스가 아니면 true
+async function checkDraft(){
+  if (draft.url.trim() && !safeUrl(draft.url)) throw new Error('링크 주소를 확인해 주세요.');
+  if (!draft.caption.trim() && !draft.note.trim() && !draft.images.length) throw new Error('캡션, 캡쳐, 메모 중 하나는 넣어주세요. 링크만으로는 내용을 읽을 수 없어요.');
+  const key = urlKey(draft.url), same = key && [...cards.values()].find(c => urlKey(c.url) === key);
+  if (same && !await ask('이미 저장한 릴스예요', `'${same.title}' 카드가 있어요. 그래도 새로 만들까요?`, '새로 만들기')) return false;
+  return true;
+}
 const actions = {
   async analyze(){
-    if (analyzing) return;
-    if (draft.url.trim() && !safeUrl(draft.url)) throw new Error('링크 주소를 확인해 주세요.');
-    if (!draft.caption.trim() && !draft.note.trim() && !draft.images.length) throw new Error('캡션, 캡쳐, 메모 중 하나는 넣어주세요. 링크만으로는 내용을 읽을 수 없어요.');
-    const key = urlKey(draft.url), same = key && [...cards.values()].find(c => urlKey(c.url) === key);
-    if (same && !await ask('이미 저장한 릴스예요', `'${same.title}' 카드가 있어요. 그래도 새로 만들까요?`, '새로 만들기')) return;
+    if (analyzing || !await checkDraft()) return;
     if (!apiKey()) throw new Error('먼저 설정에서 Gemini API 키를 넣어주세요. 입력한 내용은 그대로 있어요.');
     await saveDraft();
     startAnalysis();
+  },
+  async copy(){
+    if (!await checkDraft()) return;
+    const value = buildPrompt(draft);
+    try { await navigator.clipboard.writeText(value); }
+    catch {
+      const t = document.createElement('textarea'); t.value = value; app.append(t); t.select();
+      const done = document.execCommand('copy'); t.remove();
+      if (!done) throw new Error('이 브라우저에서는 자동 복사가 안 돼요. Chrome에서 열어주세요.');
+    }
+    toast(draft.images.length ? `복사했어요. 캡쳐 ${draft.images.length}장도 함께 첨부하세요.` : '복사했어요. AI 채팅창에 붙여넣으세요.');
+  },
+  async paste(){
+    if (!draft.answer.trim()) throw new Error('AI 채팅창에서 받은 답변을 붙여넣어 주세요.');
+    let raw;
+    try { raw = extractJson(draft.answer); } catch { throw new Error('답변에서 카드 내용을 찾지 못했어요. 중간에 끊기지 않았는지 보고 전부 다시 복사해 주세요.'); }
+    const content = toContent(raw, draft);
+    draft.answer = '';
+    await startCard(content);
+  },
+  async trydemo(e){
+    const id = 'demo-' + e.dataset.cat;
+    if (!cards.has(id)) await saveCard(demoCard(e.dataset.cat));
+    location.hash = '#card/' + id;
   },
   cancel(){ analyzing?.ctl.abort(); },
   async connect(){
