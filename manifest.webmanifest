@@ -1,0 +1,21 @@
+{
+  "id": "./",
+  "name": "해봄",
+  "short_name": "해봄",
+  "description": "저장한 릴스를 오늘 해볼 것으로 바꿔주는 앱",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8f6f2",
+  "theme_color": "#f8f6f2",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "릴스 추가", "url": "./#add", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
+  ]
+}

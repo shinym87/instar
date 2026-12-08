@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; connect-src https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#f8f6f2">
 <title>해봄</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23225b49'/%3E%3Cpath d='M9 17l5 5 10-12' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -1089,6 +1091,8 @@ const SAMPLES = [
     steps:[{text:'아이 눈높이에 맞춰 앉기'}, {text:'옷 두 벌을 보여주기'}, {text:'고른 것을 말로 확인해 주기'}],
     details:{minMonths:18, maxMonths:48, situations:['옷 안 입으려 할 때', '떼쓸 때'], materials:[], phrases:['파란 옷 입을까, 노란 옷 입을까?', '노란 옷을 골랐구나!']}}
 ];
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 (async () => {
   try {

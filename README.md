@@ -14,12 +14,17 @@
 
 ## 실행·설치 방법
 
-설치할 것은 없다. 인터넷이 있어야 AI 분석이 된다.
+### 휴대폰에 설치하기
 
-1. 이 저장소를 내려받는다. (GitHub의 **Code → Download ZIP**)
-2. 압축을 풀고 `index.html`을 Chrome에서 연다.
-3. 처음에는 샘플 카드 6개가 보인다. **설정**에서 지울 수 있다.
-4. **설정 → AI 연결**에 Gemini API 키를 넣고 **저장하고 연결 확인**을 누른다.
+1. 안드로이드 **Chrome**에서 `https://shinym87.github.io/instar/`를 연다.
+2. 오른쪽 위 ⋮ → **홈 화면에 추가** → **설치**를 누른다. (iPhone은 Safari의 공유 버튼 → **홈 화면에 추가**)
+3. **설정 → AI 연결**에 Gemini API 키를 넣고 **저장하고 연결 확인**을 누른다. 같은 Chrome에서 memo-app을 쓰고 있으면 그 키를 함께 쓴다.
+
+`main` Branch에 올리면 GitHub Pages가 다시 배포하고, 앱은 다음 실행 때 새 버전을 받는다. 인터넷이 없어도 저장한 카드는 볼 수 있고, AI 분석에는 인터넷이 필요하다.
+
+### PC에서 파일로 열기
+
+`index.html`을 Chrome에서 연다. 주소로 연 앱과 데이터가 따로 저장된다.
 
 ### 릴스 추가하기
 
@@ -50,6 +55,15 @@ API Key는 저장소에 넣지 않는다. 앱 설정 화면에 입력하며 브�
 | Gemini API Key | 릴스 내용 분석 | Google AI Studio → API keys |
 
 분석할 때 캡션, 캡쳐, 메모가 Gemini API로 전송된다. 무료 등급은 입력 내용이 Google 서비스 개선에 쓰일 수 있다.
+
+## 파일 구성
+
+| 파일 | 내용 |
+|---|---|
+| `index.html` | 앱 전체 (화면, 스타일, 동작) |
+| `manifest.webmanifest` | 설치용 앱 정보 |
+| `sw.js` | 인터넷이 없어도 앱이 열리게 하는 Service Worker |
+| `icon-*.png` | 앱 아이콘 |
 
 ## 문서
 
