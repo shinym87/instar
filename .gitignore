@@ -55,3 +55,6 @@ htmlcov/
 .gradle/
 local.properties
 captures/
+
+# 앱 백업 파일 (개인정보 포함)
+haebom-backup-*.json
