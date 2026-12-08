@@ -155,7 +155,7 @@ function toast(msg){ clearTimeout(toastTimer); $('#toast').textContent = msg; to
 
 /* ───────── 저장소 ───────── */
 let db, cards = new Map();
-let settings = {birth:'', seeded:false, lastBackup:0};
+let settings = {birth:'', birthType:'born', seeded:false, lastBackup:0};
 let daily = {date:'', picks:{}, skipped:{}, nudgeDone:false};
 function openDb(){
   return new Promise((ok, no) => {
@@ -207,7 +207,8 @@ function cleanDetails(cat, raw){
   if (cat === 'exercise') return {
     bodyParts:list(d.bodyParts), totalMinutes:num(d.totalMinutes), equipment:list(d.equipment),
     sets:textOrNull(d.sets), reps:textOrNull(d.reps), formTips:list(d.formTips), commonMistakes:list(d.commonMistakes)};
-  return {minMonths:num(d.minMonths), maxMonths:num(d.maxMonths), situations:list(d.situations), materials:list(d.materials), phrases:list(d.phrases)};
+  const prenatal = d.prenatal === true;
+  return {prenatal, minMonths:prenatal ? null : num(d.minMonths), maxMonths:prenatal ? null : num(d.maxMonths), situations:list(d.situations), materials:list(d.materials), phrases:list(d.phrases)};
 }
 function cleanContent(raw, cat){
   return {
@@ -379,7 +380,7 @@ function buildPrompt(d){
   const schemas = {
     cooking:'{"servings": null, "totalMinutes": null, "ingredients": [{"name": "", "amount": null, "substitute": null}], "heat": null}',
     exercise:'{"bodyParts": [], "totalMinutes": null, "equipment": [], "sets": null, "reps": null, "formTips": [], "commonMistakes": []}',
-    parenting:'{"minMonths": null, "maxMonths": null, "situations": [], "materials": [], "phrases": []}'};
+    parenting:'{"prenatal": false, "minMonths": null, "maxMonths": null, "situations": [], "materials": [], "phrases": []}'};
   const cats = d.category === 'auto' ? Object.keys(CATS) : [d.category];
   return `인스타 릴스 자료를 보고, 글만 읽어도 따라 할 수 있는 카드로 정리해줘.
 
@@ -394,7 +395,8 @@ function buildPrompt(d){
 - steps는 한 단계에 한 동작씩, 순서대로 쓴다. 불 세기와 횟수도 확인되면 문장에 넣는다.
 - minutes, totalMinutes, minMonths, maxMonths는 숫자 또는 null. "10~15분"처럼 범위면 null로 두고 steps 문장에 범위를 쓴다.
 - equipment는 기구가 필요 없다고 확인되면 ["없음"], 확인되지 않으면 [].
-- 육아의 수면, 이유식, 알레르기, 약, 건강 내용과 운동의 통증, 재활, 임신/산후 내용은 needsExpertCheck를 true로 한다.
+- 임신 중이나 출산 준비(태교, 출산 가방, 아기 맞이 준비) 내용은 category를 parenting, prenatal을 true로 하고 개월은 null로 둔다. 임산부 운동은 exercise, 임산부 요리는 cooking으로 한다.
+- 임신, 출산, 산후 건강과 육아의 수면, 이유식, 알레르기, 약, 건강 내용과 운동의 통증, 재활 내용은 needsExpertCheck를 true로 한다.
 - visual은 기본 null. 모양, 위치, 각도, 손동작처럼 글로 이해하기 어렵거나 잘못하면 실패하거나 다칠 수 있는 단계에만 {"reason": "이유", "imageIndex": 1} 형식으로 넣는다. 카드당 최대 2개. imageIndex는 그 단계를 보여주는 첨부 이미지 번호(1부터), 없으면 null.
 - 설명 없이 JSON만 출력한다.
 
@@ -419,19 +421,28 @@ ${JSON.stringify({caption:d.caption, memo:d.note}, null, 2)}`;
 }
 
 /* ───────── 추천 ───────── */
+const expecting = () => settings.birthType === 'due' && !!settings.birth;
+function dueText(){
+  const [y, m, d] = settings.birth.split('-').map(Number), n = new Date();
+  const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / DAY);
+  return days > 0 ? `출산 예정 D-${days}` : days ? `예정일에서 ${-days}일 지남` : '출산 예정일 D-day';
+}
 function babyMonths(){
-  if (!settings.birth) return null;
+  if (!settings.birth || expecting()) return null;
   const [y, m, d] = settings.birth.split('-').map(Number), n = new Date();
   return Math.max(0, (n.getFullYear() - y) * 12 + n.getMonth() + 1 - m - (n.getDate() < d ? 1 : 0));
 }
-const ageUnknown = c => c.category === 'parenting' && c.details.minMonths == null && c.details.maxMonths == null;
-const fitsAge = (c, m) => !ageUnknown(c) && m >= (c.details.minMonths ?? 0) && m <= (c.details.maxMonths ?? Infinity);
+const ageUnknown = c => c.category === 'parenting' && !c.details.prenatal && c.details.minMonths == null && c.details.maxMonths == null;
+const fitsAge = (c, m) => !ageUnknown(c) && !c.details.prenatal && m >= (c.details.minMonths ?? 0) && m <= (c.details.maxMonths ?? Infinity);
+// 출산 전에는 임신·출산 준비 카드와 생후 3개월 안에 쓸 카드를 보여준다.
+const fitsFamily = c => expecting() ? !!c.details.prenatal || !ageUnknown(c) && (c.details.minMonths ?? 0) <= 3
+  : babyMonths() != null && fitsAge(c, babyMonths());
 const lastSeen = c => Math.max(c.viewedAt || c.createdAt, c.plannedAt);
 function eligible(cat){
-  const m = babyMonths();
+  const prep = c => expecting() && !!c.details.prenatal;
   const planned = c => c.status === 'todo' && Date.now() - c.plannedAt < 7 * DAY;
-  return [...cards.values()].filter(c => c.category === cat && !c.archived && (cat !== 'parenting' || (m != null && fitsAge(c, m))))
-    .sort((a, b) => a.sample - b.sample || planned(b) - planned(a) || (b.status === 'todo') - (a.status === 'todo') || lastSeen(a) - lastSeen(b));
+  return [...cards.values()].filter(c => c.category === cat && !c.archived && (cat !== 'parenting' || fitsFamily(c)))
+    .sort((a, b) => a.sample - b.sample || planned(b) - planned(a) || (b.status === 'todo') - (a.status === 'todo') || prep(b) - prep(a) || lastSeen(a) - lastSeen(b));
 }
 async function refreshDaily(){
   const before = JSON.stringify(daily);
@@ -449,6 +460,7 @@ function badges(c){
   return `<span class="row">${catBadge(c)}<span class="badge ${c.status === 'keep' ? 'ok' : ''}">${STATUS[c.status]}</span>${c.sample ? '<span class="badge">샘플</span>' : ''}${c.archived ? '<span class="badge">보관됨</span>' : ''}${c.needsExpertCheck ? '<span class="badge warn">전문가 확인 필요</span>' : ''}${ageUnknown(c) ? '<span class="badge warn">월령 확인 필요</span>' : ''}</span>`;
 }
 function ageText(d){
+  if (d.prenatal) return '임신·출산 준비';
   if (d.minMonths == null && d.maxMonths == null) return '';
   if (d.maxMonths == null) return `${d.minMonths}개월 이상`;
   if (d.minMonths == null) return `${d.maxMonths}개월까지`;
@@ -494,10 +506,10 @@ async function viewToday(){
   ${Object.keys(CATS).map(cat => {
     const c = cards.get(daily.picks[cat]);
     if (!c) {
-      const needBirth = cat === 'parenting' && month == null && [...cards.values()].some(x => x.category === cat);
+      const needBirth = cat === 'parenting' && !settings.birth && [...cards.values()].some(x => x.category === cat);
       return `<section class="panel stack"><div><span class="badge ${cat}">${CATS[cat].join(' ')}</span></div>
-        <p>${needBirth ? '아이 생년월일을 넣으면 월령에 맞는 카드를 골라드려요.' : cat === 'parenting' && month != null ? `${month}개월에 맞는 카드가 아직 없어요.` : '추천할 카드가 아직 없어요.'}</p>
-        <a class="btn" href="${needBirth ? '#settings' : '#add'}">${needBirth ? '생년월일 설정' : '릴스 추가'}</a></section>`;
+        <p>${needBirth ? '아이 생년월일이나 출산 예정일을 넣으면 시기에 맞는 카드를 골라드려요.' : cat === 'parenting' && expecting() ? `${dueText()} · 출산 전에 볼 카드가 아직 없어요.` : cat === 'parenting' && month != null ? `${month}개월에 맞는 카드가 아직 없어요.` : '추천할 카드가 아직 없어요.'}</p>
+        <a class="btn" href="${needBirth ? '#settings' : '#add'}">${needBirth ? '날짜 설정' : '릴스 추가'}</a></section>`;
     }
     const did = c.logs.some(l => l.date === today), memo = c.logs.find(l => l.memo)?.memo;
     return `<section class="panel stack">${cardLink(c, memo ? `<span class="notice ok">지난번 메모: ${esc(memo)}</span>` : c.summary[0] ? `<span>${esc(c.summary[0])}</span>` : '')}
@@ -554,7 +566,7 @@ function editForm(){
     ${c.category === 'cooking' ? `<div class="two">${input('servings', '몇 인분', d.servings)}${input('totalMinutes', '총 시간(분)', d.totalMinutes, n)}</div>${input('heat', '불 세기', d.heat)}
       <p class="lab">재료</p>${d.ingredients.map((i, x) => `<div class="editrow" data-ing><input data-k="name" aria-label="재료 ${x + 1} 이름" placeholder="재료" value="${esc(i.name)}"><div class="two"><input data-k="amount" aria-label="재료 ${x + 1} 양" placeholder="양: 정보 없음" value="${esc(i.amount)}"><input data-k="substitute" aria-label="재료 ${x + 1} 대체 재료" placeholder="대체 재료" value="${esc(i.substitute)}"></div><button type="button" data-act="rming" data-i="${x}">재료 빼기</button></div>`).join('')}<button type="button" data-act="adding">+ 재료 추가</button>`
     : c.category === 'exercise' ? `${input('bodyParts', '부위 (쉼표로 구분)', d.bodyParts.join(', '))}<div class="two">${input('totalMinutes', '총 시간(분)', d.totalMinutes, n)}${input('equipment', '기구', d.equipment.join(', '))}${input('reps', '횟수', d.reps)}${input('sets', '세트', d.sets)}</div><p class="hint">기구가 필요 없으면 '없음'이라고 적어주세요.</p>${area('formTips', '자세 포인트', d.formTips)}${area('commonMistakes', '흔한 실수', d.commonMistakes)}`
-    : `<div class="two">${input('minMonths', '최소 개월', d.minMonths, n)}${input('maxMonths', '최대 개월', d.maxMonths, n)}</div>${input('situations', '상황 (쉼표로 구분)', d.situations.join(', '))}${area('materials', '준비물', d.materials)}${area('phrases', '해줄 말', d.phrases)}`}
+    : `<label class="check"><input type="checkbox" data-d="prenatal" ${d.prenatal ? 'checked' : ''}><span>임신·출산 준비 카드</span></label><p class="hint">체크하면 개월 수는 저장하지 않아요.</p><div class="two">${input('minMonths', '최소 개월', d.minMonths, n)}${input('maxMonths', '최대 개월', d.maxMonths, n)}</div>${input('situations', '상황 (쉼표로 구분)', d.situations.join(', '))}${area('materials', '준비물', d.materials)}${area('phrases', '해줄 말', d.phrases)}`}
     </section>
     <section class="panel stack"><h2>순서</h2>
       ${c.steps.map((s, x) => `<div class="editrow" data-step="${x}"><textarea data-k="text" rows="2" aria-label="${x + 1}단계 내용" placeholder="${x + 1}단계">${esc(s.text)}</textarea>
@@ -584,7 +596,7 @@ function collect(){
   c.title = f('title').trim(); c.note = f('note'); c.url = f('url').trim(); c.tags = commas(f('tags'));
   c.needsExpertCheck = $('[data-f=needsExpertCheck]', form).checked;
   $$('[data-fl]', form).forEach(e => c[e.dataset.fl] = lines(e.value));
-  $$('[data-d]', form).forEach(e => d[e.dataset.d] = ['bodyParts','equipment','situations'].includes(e.dataset.d) ? commas(e.value) : e.value);
+  $$('[data-d]', form).forEach(e => d[e.dataset.d] = e.type === 'checkbox' ? e.checked : ['bodyParts','equipment','situations'].includes(e.dataset.d) ? commas(e.value) : e.value);
   $$('[data-dl]', form).forEach(e => d[e.dataset.dl] = lines(e.value));
   const get = (r, k) => $(`[data-k=${k}]`, r).value;
   if (prev === 'cooking') d.ingredients = $$('[data-ing]', form).map(r => ({name:get(r, 'name'), amount:get(r, 'amount'), substitute:get(r, 'substitute')}));
@@ -613,7 +625,7 @@ async function viewCard(c){
   const val = (v, unit='') => v == null || v === '' ? none : esc(v) + unit;
   const facts = c.category === 'cooking' ? [['분량', val(d.servings, /^\d+$/.test(d.servings) ? '인분' : '')], ['시간', val(d.totalMinutes, '분')], ['불 세기', val(d.heat)]]
     : c.category === 'exercise' ? [['부위', val(d.bodyParts.join(', '))], ['시간', val(d.totalMinutes, '분')], ['횟수', val(d.reps, /^\d+$/.test(d.reps) ? '회' : '')], ['세트', val(d.sets, /^\d+$/.test(d.sets) ? '세트' : '')], ['기구', val(d.equipment.join(', '))]]
-    : [['월령', val(ageText(d))], ['상황', val(d.situations.join(', '))]];
+    : [['시기', val(ageText(d))], ['상황', val(d.situations.join(', '))]];
   const last = c.logs.find(l => l.memo);
   return `<header class="stack">${badges(c)}<h1>${esc(c.title)}</h1></header>
     ${last ? `<p class="notice ok"><strong>지난번 메모:</strong> ${esc(last.memo)}</p>` : ''}
@@ -680,7 +692,7 @@ function drawList(){
     if (f.status === 'archived' ? !c.archived : c.archived || (f.status && c.status !== f.status)) return false;
     if (f.cat && c.category !== f.cat) return false;
     if (words.length) {
-      const hay = [c.title, c.summary, c.tags, c.note, c.caption, c.steps.map(s => s.text), c.logs.map(l => l.memo), CATS[c.category][1], Object.values(d).flat().map(v => v?.name ? [v.name, v.substitute] : v)].flat(3).join(' ').toLowerCase();
+      const hay = [c.title, c.category === 'parenting' ? ageText(d) : '', c.summary, c.tags, c.note, c.caption, c.steps.map(s => s.text), c.logs.map(l => l.memo), CATS[c.category][1], Object.values(d).flat().map(v => v?.name ? [v.name, v.substitute] : v)].flat(3).join(' ').toLowerCase();
       if (!words.every(w => hay.includes(w))) return false;
     }
     if (f.cat === 'cooking' && have.length && !hits(c).length) return false;
@@ -699,8 +711,9 @@ function drawList(){
     : `<div class="panel empty"><h2>${cards.size ? '조건에 맞는 카드가 없어요' : '아직 카드가 없어요'}</h2><p>${cards.size ? '검색어나 조건을 바꿔보세요.' : '저장해 둔 릴스 하나부터 넣어보세요.'}</p>${cards.size ? '<button data-act="resetfilter">조건 지우기</button>' : '<a class="btn primary" href="#add">릴스 추가</a>'}</div>`;
 }
 
+const birthHint = () => (expecting() ? `${dueText()}. 임신·출산 준비 카드와 생후 3개월 안에 쓸 카드를 추천해요.` : babyMonths() != null ? `지금 ${babyMonths()}개월이에요.` : '시기에 맞는 육아 카드를 추천할 때 써요.') + ' 이 브라우저에만 저장돼요.';
 function viewSettings(){
-  const samples = [...cards.values()].filter(c => c.sample).length, m = babyMonths();
+  const samples = [...cards.values()].filter(c => c.sample).length, due = settings.birthType === 'due';
   return `<header><h1>설정</h1></header>
     <section class="panel stack"><h2>AI 연결 (Gemini)</h2>
       <p>${ls.get('key', '') ? '✓ API 키가 저장돼 있어요.' : memoKey() ? '✓ AI 메모 앱에 저장한 키를 함께 쓰고 있어요.' : 'Google AI Studio에서 발급한 API 키를 넣으세요.'}</p>
@@ -710,9 +723,13 @@ function viewSettings(){
       ${ls.get('key', '') ? '<button class="ghost danger" data-act="rmkey">키 지우기</button>' : ''}
       ${apiKey() ? `<p class="hint">쓸 수 있는 모델 ${modelList().length}개${ls.get('last', '') ? ` · 최근 사용: ${esc(ls.get('last', ''))}` : ''}${modelList().filter(resting).slice(0, 5).map(n => `<br>${esc(n)} · ${REST[resting(n).reason]} (${hhmm(resting(n).until)}까지)`).join('')}</p>` : '<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio에서 키 받기</a>'}
       <p class="hint">모델은 앱이 골라요. 바쁘거나 사용량을 다 쓰면 다른 모델로 바꿔요. 키는 이 브라우저에만 저장되고 백업 파일에는 들어가지 않아요. 무료 키로 보낸 내용은 Google 서비스 개선에 쓰일 수 있으니 아이 얼굴이 나온 사진은 올리지 않는 게 좋아요.</p></section>
-    <section class="panel stack"><label><span>아이 생년월일 (선택)</span><input type="date" id="birth" max="${dateKey()}" value="${esc(settings.birth)}"></label><p class="hint">${m == null ? '월령에 맞는 육아 카드를 추천할 때 써요.' : `지금 ${m}개월이에요.`} 이 브라우저에만 저장돼요.</p></section>
+    <section class="panel stack"><h2>아이 정보 (선택)</h2>
+      <label><span>지금 상황</span><select id="birthType"><option value="born">태어났어요</option><option value="due" ${due ? 'selected' : ''}>출산 예정이에요</option></select></label>
+      <label><span>${due ? '출산 예정일' : '아이 생년월일'}</span><input type="date" id="birth" ${due ? `min="${dateKey()}" max="${dateKey(new Date(Date.now() + 300 * DAY))}"` : `min="2000-01-01" max="${dateKey()}"`} value="${esc(settings.birth)}"></label>
+      ${expecting() && settings.birth < dateKey() ? '<p class="notice ok">예정일이 지났어요. 아이가 태어났다면 위에서 \'태어났어요\'로 바꾸고 생년월일을 넣어주세요.</p>' : ''}
+      <p class="hint" id="birthHint">${birthHint()}</p></section>
     <section class="panel stack"><h2>백업</h2><p>카드는 이 브라우저에만 저장돼요. 브라우저 데이터를 지우면 함께 사라지니 가끔 백업하세요.</p>
-      <p class="hint">마지막 백업: ${settings.lastBackup ? new Date(settings.lastBackup).toLocaleDateString('ko-KR') : '없음'}. 백업 파일에는 캡쳐와 아이 생년월일도 들어 있어요.</p>
+      <p class="hint">마지막 백업: ${settings.lastBackup ? new Date(settings.lastBackup).toLocaleDateString('ko-KR') : '없음'}. 백업 파일에는 캡쳐와 아이 정보도 들어 있어요.</p>
       <button class="primary" data-act="export">백업 파일 내보내기</button><label><span>백업 파일 가져오기</span><input type="file" id="import" accept=".json,application/json"></label></section>
     <section class="panel stack"><h2>정리</h2>${samples ? `<button data-act="rmsamples">샘플 카드 ${samples}개 삭제</button>` : ''}<button class="danger" data-act="wipe">전체 초기화</button></section>`;
 }
@@ -887,7 +904,7 @@ const actions = {
   async resetfilter(){ for (const k in filter) filter[k] = ''; await render(); },
   async export(){
     const images = await read('images', 'getAll');
-    const blob = new Blob([JSON.stringify({app:'haebom', version:1, settings:{birth:settings.birth}, cards:[...cards.values()], images})], {type:'application/json'});
+    const blob = new Blob([JSON.stringify({app:'haebom', version:1, settings:{birth:settings.birth, birthType:settings.birthType || 'born'}, cards:[...cards.values()], images})], {type:'application/json'});
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `haebom-backup-${dateKey()}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
     settings.lastBackup = Date.now(); await saveKv('settings', settings); await render(true);
@@ -902,9 +919,9 @@ const actions = {
     await replaceAll([], [], ''); toast('초기화했어요.'); await render();
   }
 };
-async function replaceAll(newCards, images, birth){
+async function replaceAll(newCards, images, birth, birthType='born'){
   clearTimeout(draftTimer);
-  const s2 = {birth, seeded:true, lastBackup:0};
+  const s2 = {birth, birthType, seeded:true, lastBackup:0};
   await write(s => {
     s.cards.clear(); s.images.clear(); s.kv.clear();
     newCards.forEach(c => s.cards.put(c)); images.forEach(i => s.images.put(i)); s.kv.put(s2, 'settings');
@@ -919,8 +936,9 @@ async function importFile(file){
   const next = o.cards.filter(c => c && Object.hasOwn(CATS, c.category) && text(c.title)).map(c => makeCard({...c, images:(Array.isArray(c.images) ? c.images : []).filter(i => ids.has(i?.id))}, c.category));
   if (!await ask('백업을 가져올까요?', `지금 있는 카드 ${cards.size}개를 지우고 백업의 카드 ${next.length}개로 바꿔요.`, '가져오기')) return;
   analyzing?.ctl.abort();
-  const birth = /^\d{4}-\d\d-\d\d$/.test(o.settings?.birth) && o.settings.birth <= dateKey() ? o.settings.birth : '';
-  await replaceAll(next, images, birth); toast(`카드 ${next.length}개를 가져왔어요.`); await render();
+  const birthType = o.settings?.birthType === 'due' ? 'due' : 'born';
+  const birth = /^\d{4}-\d\d-\d\d$/.test(o.settings?.birth) && (birthType === 'due' || o.settings.birth <= dateKey()) ? o.settings.birth : '';
+  await replaceAll(next, images, birth, birthType); toast(`카드 ${next.length}개를 가져왔어요.`); await render();
 }
 async function submitForm(){
   collect();
@@ -960,10 +978,22 @@ app.addEventListener('change', e => {
   else if (t.id === 'import') { const f = t.files[0]; t.value = ''; if (f) run(() => importFile(f)); }
   else if (t.dataset.f === 'category') run(async () => { collect(); await redrawForm(); });
   else if (t.id === 'status') run(async () => { await setCard(t.dataset.id, {status:t.value}); toast('상태를 바꿨어요.'); await render(true); });
-  else if (t.id === 'birth') run(async () => {
-    if (t.value > dateKey()) { t.value = settings.birth; throw new Error('오늘 이후 날짜는 넣을 수 없어요.'); }
-    settings.birth = t.value; daily.picks.parenting = null; await saveKv('settings', settings); await render(true);
+  else if (t.id === 'birthType') run(async () => {
+    settings.birthType = t.value; settings.birth = ''; daily.picks.parenting = null;
+    await saveKv('settings', settings); await render(true); $('#birth').focus();
   });
+  else if (t.id === 'birth' && t.validity.valid) {
+    // 키보드로 입력하는 중에 끊기지 않도록 화면을 새로 그리지 않는다.
+    settings.birth = t.value; daily.picks.parenting = null;
+    $('#birthHint').textContent = birthHint();
+    saveKv('settings', settings).catch(showError);
+  }
+});
+app.addEventListener('focusout', e => {
+  const t = e.target;
+  if (t.id !== 'birth' || t.validity.valid) return;
+  t.value = settings.birth;
+  toast(settings.birthType === 'due' ? '예정일은 오늘부터 300일 안의 날짜로 넣어주세요.' : "날짜를 확인해 주세요. 태어나기 전이면 '출산 예정이에요'를 골라주세요.");
 });
 addEventListener('hashchange', () => { if ($('#dlg').open) $('#dlg').close(''); render().catch(showError); });
 document.addEventListener('visibilitychange', () => {
